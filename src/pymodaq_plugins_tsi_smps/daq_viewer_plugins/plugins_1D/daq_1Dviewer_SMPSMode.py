@@ -7,20 +7,9 @@ from pymodaq_gui.parameter import Parameter
 from pymodaq.control_modules.viewer_utility_classes import DAQ_Viewer_base, comon_parameters, main
 from pymodaq.utils.data import DataFromPlugins
 
-#  TODO:
-#  Replace the following fake import with the import of the real Python wrapper of your instrument. Here we suppose that
-#  the wrapper is in the hardware directory, but it could come from an external librairy like pylablib or pymeasure.
-from pymodaq_plugins_template.hardware.python_wrapper_file_of_your_instrument import PythonWrapperObjectOfYourInstrument
+from pymodaq_plugins_tsi_smps.hardware.tsi3082 import TSI3082_Wrapper, ScanParameters
 
-# TODO:
-# (1) change the name of the following class to DAQ_1DViewer_TheNameOfYourChoice
-# (2) change the name of this file to daq_1Dviewer_TheNameOfYourChoice ("TheNameOfYourChoice" should be the SAME
-#     for the class name and the file name.)
-# (3) this file should then be put into the right folder, namely IN THE FOLDER OF THE PLUGIN YOU ARE DEVELOPING:
-#     pymodaq_plugins_my_plugin/daq_viewer_plugins/plugins_1D
-
-
-class DAQ_1DViewer_Template(DAQ_Viewer_base):
+class DAQ_1DViewer_SMPSMode(DAQ_Viewer_base):
     """ Instrument plugin class for a 1D viewer.
     
     This object inherits all functionalities to communicate with PyMoDAQ’s DAQ_Viewer module through inheritance via
@@ -43,18 +32,59 @@ class DAQ_1DViewer_Template(DAQ_Viewer_base):
 
     """
     params = comon_parameters+[
-        ## TODO for your custom plugin
-        # elements to be added here as dicts in order to control your custom stage
-        ############
+        {'title': 'Instrument USB IP:', 'name': 'instrument_ip', 'type': 'list', 'limits': TSI3082_Wrapper.get_available_devices(), 'value': '169.254.238.237',},
+        {'title': 'Sheath Flow (L/min):', 'name': 'sheath_flow', 'type': 'float', 'limits': [0.1, 30.0], 'value': '15.0',},
+        {'title': 'Time resolution (ms):', 'name': 't_res', 'type': 'int', 'limits': [20, 20], 'value': '20',},        
+        {'title': 'Up-scan ramp time (ms):', 'name': 't_up', 'type': 'int', 'limits': [0, 300000], 'value': '1000',},
+        {'title': 'Down-scan ramp time (ms):', 'name': 't_down', 'type': 'int', 'limits': [0.0, 300000], 'value': '0.0',},         
+        {'title': 'Initial DMA Voltage (V):', 'name': 'v_min', 'type': 'int', 'limits': [0.0, 10000.0], 'value': '0.0',},        
+        {'title': 'Final DMA Voltage (V):', 'name': 'v_max', 'type': 'int', 'limits': [0.0, 10000.0], 'value': '0.0',},               
+        {'title': 'DMA Polarity:', 'name': 'polarity', 'type': 'list', 'limits': ['negative', 'no voltage', 'positive'], 'value': 'positive',},               
         ]
 
+
+# class ScanParameters(NamedTuple):
+#     """SMPS scan parameters, as read and written by :attr:`TSI3082.scan_parameters`."""
+#     #: time resolution in ms (fixed at 20 ms by the instrument)
+#     t_res: int
+#     #: time the voltage is held at ``v_min``, in ms (0 to 10000)
+#     t_low: int
+#     #: up-scan ramp time in ms (0 to 300000)
+#     t_up: int
+#     #: time the voltage is held at ``v_max``, in ms (0 to 10000)
+#     t_high: int
+#     #: down-scan ramp time in ms (0 to 300000)
+#     t_down: int
+#     #: starting DMA voltage in V
+#     v_min: float
+#     #: ending DMA voltage in V (up to 10000)
+#     v_max: float
+#     #: -1 = negative, 0 = no voltage, 1 = positive
+#     polarity: int
+
+    def commit_settings(self, param: Parameter):
+        """Apply the consequences of a change of value in the detector settings
+
+        Parameters
+        ----------
+        param: Parameter
+            A given parameter (within detector_settings) whose value has been changed by the user
+        """
+        if param.name() == 'sheath_flow':
+            self.controller.sheath_flow = param.value()
+        elif param.name() == 'v_min':
+            self.controller.dma_voltage = param.value()
+        elif param.name() == 'v_max':
+            self.controller.dma_voltage = param.value()
+        elif param.name() == 'polarity':
+            self.controller.dma_polarity = param.value()
+        else:
+            pass
+
+
+
     def ini_attributes(self):
-        #  TODO declare the type of the wrapper (and assign it to self.controller) you're going to use for easy
-        #  autocompletion
-        self.controller: PythonWrapperObjectOfYourInstrument = None
-
-        # TODO declare here attributes you want/need to init with a default value
-
+        self.controller: TSI3082_Wrapper = None
         self.x_axis = None
 
     def ini_detector(self, controller=None):
@@ -73,14 +103,16 @@ class DAQ_1DViewer_Template(DAQ_Viewer_base):
             False if initialization failed otherwise True
         """
 
-        raise NotImplementedError  # TODO when writing your own plugin remove this line and modify the one below
-        if self.is_master:
-            self.controller = PythonWrapperObjectOfYourInstrument()  #instantiate you driver with whatever arguments are needed
-            self.controller.open_communication() # call eventual methods
-            initialized = self.controller.a_method_or_atttribute_to_check_if_init()  # TODO
+        if self.is_master:  
+            self.params.child('instrument_ip').setLimits(TSI3082_Wrapper.get_available_devices())
+            ip = self.params.child('instrument_ip').value()
+            self.controller = TSI3082_Wrapper(ip=ip)  
+            self.controller.control_mode = 'OPEN'
+            initialized = True
         else:
             self.controller = controller
             initialized = True
+
 
         ## TODO for your custom plugin
         # get the x_axis (you may want to to this also in the commit settings if x_axis may have changed
@@ -95,18 +127,14 @@ class DAQ_1DViewer_Template(DAQ_Viewer_base):
                                                                      dim='Data1D', labels=['Mock1', 'label2'],
                                                                      axes=[self.x_axis])]))
 
-        info = "Whatever info you want to log"
+        info = "TSI 3082 DMA initialized"
         return info, initialized
-
+    
     def close(self):
         """Terminate the communication protocol"""
-        ## TODO for your custom plugin
-        raise NotImplementedError  # when writing your own plugin remove this line
-        # only the master owns the controller (a slave must not close the shared one) and ini_stage/ini_detector may
-        # have failed before creating it, so close can be called while self.controller is still None
         if self.is_master and self.controller is not None:
-            #  self.controller.your_method_to_terminate_the_communication()  # when writing your own plugin replace this line
-            ...
+             self.controller.close_communication()  
+            
 
     def grab_data(self, Naverage=1, **kwargs):
         """Start a grab from the detector
@@ -141,26 +169,10 @@ class DAQ_1DViewer_Template(DAQ_Viewer_base):
 
     def stop(self):
         """Stop the current grab hardware wise if necessary"""
-        ## TODO for your custom plugin
-        raise NotImplementedError  # when writing your own plugin remove this line
-        self.controller.your_method_to_stop_acquisition()  # when writing your own plugin replace this line
-        self.emit_status(ThreadCommand('Update_Status', ['Some info you want to log']))
-        ##############################
+        self.controller.abort_scan()  
+        self.emit_status(ThreadCommand('Update_Status', ['Scan aborted']))
         return ''
 
-    def commit_settings(self, param: Parameter):
-        """Apply the consequences of a change of value in the detector settings
-
-        Parameters
-        ----------
-        param: Parameter
-            A given parameter (within detector_settings) whose value has been changed by the user
-        """
-        ## TODO for your custom plugin
-        if param.name() == "a_parameter_you've_added_in_self.params":
-           self.controller.your_method_to_apply_this_param_change()
-#        elif ...
-        ##
 
 
 if __name__ == '__main__':
